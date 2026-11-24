@@ -93,6 +93,14 @@ public:
     void sendCtrlAltEnd();
     void sendWindowsKey();
     void sendPrintScreen();
+    void sendTaskManagerShortcut();
+    void sendExplorerShortcut();
+    void sendRunShortcut();
+    void sendSettingsShortcut();
+    void sendQuickLinkMenuShortcut();
+    void sendShowDesktopShortcut();
+    void sendLockScreenShortcut();
+    void sendAltTabShortcut();
     void resize(
         int x, int y, int width, int height,
         bool updateDisplaySettings = true,
@@ -162,6 +170,9 @@ private:
     unsigned long effectiveDesktopScaleFactor() const;
     unsigned long effectiveDeviceScaleFactor() const;
     void emitQuality();
+    void sendNativeShortcut(
+        const WORD *virtualKeys, const bool *extendedFlags, UINT count,
+        const wchar_t *label);
     UINT sendInputSequence(
         const WORD *virtualKeys, const DWORD *flags, UINT count);
     void emitState(const std::wstring &state);

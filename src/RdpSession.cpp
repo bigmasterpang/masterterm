@@ -223,28 +223,29 @@ HRGN createVisibleRegion(
         if (occlusionRegion.nativeGradientShadow)
             continue;
         const RECT &occlusion = occlusionRegion.bounds;
-        RECT local{
-            std::max<LONG>(0, occlusion.left - x),
-            std::max<LONG>(0, occlusion.top - y),
-            std::min<LONG>(width, occlusion.right - x),
-            std::min<LONG>(height, occlusion.bottom - y)};
-        if (local.left >= local.right || local.top >= local.bottom)
+        const LONG rawLeft = occlusion.left - x;
+        const LONG rawTop = occlusion.top - y;
+        const LONG rawRight = occlusion.right - x;
+        const LONG rawBottom = occlusion.bottom - y;
+        if (rawRight <= 0 || rawBottom <= 0
+            || rawLeft >= width || rawTop >= height
+            || rawLeft >= rawRight || rawTop >= rawBottom)
             continue;
         const LONG maximumRadius = std::max<LONG>(0, std::min(
-            (local.right - local.left) / 2,
-            (local.bottom - local.top) / 2));
+            (rawRight - rawLeft) / 2,
+            (rawBottom - rawTop) / 2));
         const LONG radius = std::clamp(
             occlusionRegion.cornerRadius, 0L, maximumRadius);
         HRGN hole = nullptr;
         if (radius > 0) {
             if (occlusionRegion.topSquareBottomRounded) {
                 HRGN rounded = CreateRoundRectRgn(
-                    local.left, local.top, local.right, local.bottom,
+                    rawLeft, rawTop, rawRight + 1, rawBottom + 1,
                     radius * 2, radius * 2);
                 HRGN topLeft = CreateRectRgn(
-                    local.left, local.top, local.left + radius, local.top + radius);
+                    rawLeft, rawTop, rawLeft + radius, rawTop + radius);
                 HRGN topRight = CreateRectRgn(
-                    local.right - radius, local.top, local.right, local.top + radius);
+                    rawRight - radius, rawTop, rawRight, rawTop + radius);
                 hole = CreateRectRgn(0, 0, 0, 0);
                 if (rounded && topLeft && topRight && hole) {
                     CombineRgn(hole, rounded, topLeft, RGN_OR);
@@ -260,12 +261,12 @@ HRGN createVisibleRegion(
                 if (topRight) DeleteObject(topRight);
             } else {
                 hole = CreateRoundRectRgn(
-                    local.left, local.top, local.right, local.bottom,
+                    rawLeft, rawTop, rawRight + 1, rawBottom + 1,
                     radius * 2, radius * 2);
             }
         } else {
             hole = CreateRectRgn(
-                local.left, local.top, local.right, local.bottom);
+                rawLeft, rawTop, rawRight, rawBottom);
         }
         if (hole) {
             CombineRgn(visibleRegion, visibleRegion, hole, RGN_DIFF);
@@ -1174,10 +1175,52 @@ void RdpSession::focusControlForKeyboard()
     if (root && GetForegroundWindow() != root)
         SetForegroundWindow(root);
     SetFocus(focusTarget);
-    if (m_controlWindow && IsWindow(m_controlWindow))
+    if (m_controlWindow && IsWindow(m_controlWindow)) {
         SetFocus(m_controlWindow);
+        HWND inputHost = nullptr;
+        EnumChildWindows(
+            m_controlWindow,
+            [](HWND child, LPARAM param) -> BOOL {
+                wchar_t className[64]{};
+                if (GetClassNameW(child, className, ARRAYSIZE(className)) > 0
+                    && wcscmp(className, L"IHWindowClass") == 0) {
+                    *reinterpret_cast<HWND *>(param) = child;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&inputHost));
+        if (inputHost && IsWindow(inputHost))
+            SetFocus(inputHost);
+    }
     writeLog(L"  KeyboardFocus="
         + std::to_wstring(reinterpret_cast<ULONG_PTR>(GetFocus())));
+}
+
+void RdpSession::sendNativeShortcut(
+    const WORD *virtualKeys, const bool *extendedFlags, UINT count,
+    const wchar_t *label)
+{
+    if (!m_connected || !virtualKeys || !extendedFlags || count == 0 || count > 10)
+        return;
+
+    const UINT total = count * 2;
+    std::vector<WORD> seqKeys(total);
+    std::vector<DWORD> seqFlags(total);
+    for (UINT i = 0; i < count; ++i) {
+        seqKeys[i] = virtualKeys[i];
+        seqFlags[i] = extendedFlags[i] ? KEYEVENTF_EXTENDEDKEY : 0;
+    }
+    for (UINT i = 0; i < count; ++i) {
+        const UINT rev = count - 1 - i;
+        seqKeys[count + i] = virtualKeys[rev];
+        seqFlags[count + i] = (extendedFlags[rev] ? KEYEVENTF_EXTENDEDKEY : 0)
+            | KEYEVENTF_KEYUP;
+    }
+
+    const UINT sent = sendInputSequence(seqKeys.data(), seqFlags.data(), total);
+    writeLog(std::wstring(L"  NativeShortcut(") + label + L") -> SendInput "
+        + std::to_wstring(sent) + L"/" + std::to_wstring(total));
 }
 
 UINT RdpSession::sendInputSequence(
@@ -1203,7 +1246,7 @@ UINT RdpSession::sendInputSequence(
     // Let focus activation settle, then inject each transition separately.
     // RDP's keyboard hook can collapse a complete modifier sequence delivered
     // in one SendInput call, especially inside a virtualized desktop.
-    Sleep(20);
+    Sleep(45);
     UINT sent = 0;
     DWORD error = ERROR_SUCCESS;
     for (UINT index = 0; index < count; ++index) {
@@ -1298,49 +1341,87 @@ void RdpSession::launchRemoteUtility(const std::wstring &command)
 
 void RdpSession::sendCtrlAltDelete()
 {
-    const WORD keys[] = {
-        VK_LCONTROL, VK_LMENU, VK_END,
-        VK_END, VK_LMENU, VK_LCONTROL};
-    const DWORD flags[] = {
-        0, 0, KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
-        KEYEVENTF_KEYUP, KEYEVENTF_KEYUP};
-    const UINT sent = sendInputSequence(keys, flags, ARRAYSIZE(keys));
-    writeLog(L"  Inject(Ctrl+Alt+Del as Ctrl+Alt+End) -> "
-        + std::to_wstring(sent));
+    const WORD keys[] = {VK_LCONTROL, VK_LMENU, VK_END};
+    const bool extended[] = {false, false, true};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Ctrl+Alt+End");
 }
 
 void RdpSession::sendCtrlAltEnd()
 {
-    const WORD keys[] = {
-        VK_LCONTROL, VK_LMENU, VK_END,
-        VK_END, VK_LMENU, VK_LCONTROL};
-    const DWORD flags[] = {
-        0, 0, KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP,
-        KEYEVENTF_KEYUP, KEYEVENTF_KEYUP};
-    const UINT sent = sendInputSequence(keys, flags, ARRAYSIZE(keys));
-    writeLog(L"  Inject(Ctrl+Alt+End) -> " + std::to_wstring(sent));
+    const WORD keys[] = {VK_LCONTROL, VK_LMENU, VK_END};
+    const bool extended[] = {false, false, true};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Ctrl+Alt+End");
 }
 
 void RdpSession::sendWindowsKey()
 {
-    const WORD keys[] = {VK_LWIN, VK_LWIN};
-    const DWORD flags[] = {
-        KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP};
-    const UINT sent = sendInputSequence(keys, flags, ARRAYSIZE(keys));
-    writeLog(L"  Inject(Windows) -> " + std::to_wstring(sent));
+    const WORD keys[] = {VK_LWIN};
+    const bool extended[] = {true};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Win");
 }
 
 void RdpSession::sendPrintScreen()
 {
-    const WORD keys[] = {VK_SNAPSHOT, VK_SNAPSHOT};
-    const DWORD flags[] = {
-        KEYEVENTF_EXTENDEDKEY,
-        KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP};
-    const UINT sent = sendInputSequence(keys, flags, ARRAYSIZE(keys));
-    writeLog(L"  Inject(PrintScreen) -> " + std::to_wstring(sent));
+    const WORD keys[] = {VK_SNAPSHOT};
+    const bool extended[] = {true};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"PrintScreen");
+}
+
+void RdpSession::sendTaskManagerShortcut()
+{
+    const WORD keys[] = {VK_LCONTROL, VK_LSHIFT, VK_ESCAPE};
+    const bool extended[] = {false, false, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Ctrl+Shift+Esc");
+}
+
+void RdpSession::sendExplorerShortcut()
+{
+    const WORD keys[] = {VK_LWIN, L'E'};
+    const bool extended[] = {true, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Win+E");
+}
+
+void RdpSession::sendRunShortcut()
+{
+    const WORD keys[] = {VK_LWIN, L'R'};
+    const bool extended[] = {true, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Win+R");
+}
+
+void RdpSession::sendSettingsShortcut()
+{
+    const WORD keys[] = {VK_LWIN, L'I'};
+    const bool extended[] = {true, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Win+I");
+}
+
+void RdpSession::sendQuickLinkMenuShortcut()
+{
+    const WORD keys[] = {VK_LWIN, L'X'};
+    const bool extended[] = {true, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Win+X");
+}
+
+void RdpSession::sendShowDesktopShortcut()
+{
+    const WORD keys[] = {VK_LWIN, L'D'};
+    const bool extended[] = {true, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Win+D");
+}
+
+void RdpSession::sendLockScreenShortcut()
+{
+    // Win+L cannot be safely injected via local SendInput (winlogon intercepts
+    // it locally). Route to Ctrl+Alt+End so the user can safely lock the remote
+    // session from the Windows Security screen without locking the local PC.
+    sendCtrlAltEnd();
+}
+
+void RdpSession::sendAltTabShortcut()
+{
+    const WORD keys[] = {VK_LMENU, VK_TAB};
+    const bool extended[] = {false, false};
+    sendNativeShortcut(keys, extended, ARRAYSIZE(keys), L"Alt+Tab");
 }
 
 LRESULT CALLBACK RdpSession::controlWindowProcedure(
@@ -1856,6 +1937,16 @@ bool RdpSession::create()
             if (session->window())
                 SetFocus(session->window());
             return 0;
+        }
+        if (message == WM_MOUSEACTIVATE
+            || (message == WM_PARENTNOTIFY
+                && (LOWORD(wParam) == WM_LBUTTONDOWN
+                    || LOWORD(wParam) == WM_RBUTTONDOWN
+                    || LOWORD(wParam) == WM_MBUTTONDOWN))) {
+            if (!session->m_appliedOcclusionRects.empty()
+                && session->m_dismissModalHandler) {
+                session->m_dismissModalHandler();
+            }
         }
         if (message == WM_TIMER && wParam == RdpConnectTimeoutTimer) {
             KillTimer(window, RdpConnectTimeoutTimer);

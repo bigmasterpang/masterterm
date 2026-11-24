@@ -240,19 +240,13 @@ check('Unified dialog design system enforces 10px radius, blur backdrop and blue
         && css.includes('html[data-theme="blue"] .shortcuts-dialog')
         && css.includes('html[data-theme="blue"] .dialog-actions button'));
 
-// 20. RDP Theme Submenu Parity & Hierarchical Preset Selection
-check('RDP theme menu supports hierarchical cascading submenus for presets and updates UI',
-    app.includes('post("app.themeMenu", {')
-        && app.includes('preset: appSettings.terminalThemePreset || "custom"')
-        && app.includes('message.event === "app.nativeThemeSelected"')
-        && backendCpp.includes('method == NativeString("app.themeMenu")')
-        && backendCpp.includes('currentPreset')
-        && windowCpp.includes('HMENU darkMenu = CreatePopupMenu();')
-        && windowCpp.includes('HMENU lightMenu = CreatePopupMenu();')
-        && windowCpp.includes('HMENU blueMenu = CreatePopupMenu();')
-        && windowCpp.includes('themePresetColor')
-        && windowCpp.includes('ThemePresetDarkOneDark')
-        && windowCpp.includes('ThemePresetLightGithubLight'));
+// 20. Unified Theme Submenu Parity Across SSH & RDP via Occlusion
+check('Theme menu uses unified HTML cascading submenus in both SSH and RDP with occlusion support',
+    !app.includes('post("app.themeMenu", {')
+        && app.includes('wrap.classList.add("open")')
+        && app.includes('notifyRdpLayout(false, false)')
+        && hostCpp.includes('.theme-menu:not([hidden]) .theme-menu-item-wrap.open > .theme-submenu')
+        && html.includes('class="theme-submenu"'));
 
 // 21. Terminal Search UI & Engine
 check('Terminal search supports keyword search, match counts, case/regex toggles and Ctrl+F',
@@ -342,14 +336,13 @@ check('Shortcuts support Alt+M zoom (with Alt+Z fallback), Alt+1..9 direct tab j
         && app.includes('event.key.toLowerCase() === "m"')
         && app.includes('event.key >= "1" && event.key <= "9"'));
 
-// 28. Native RDP System Key Menu via TrackPopupMenuEx
-check('RDP system key menu delegates to native Win32 TrackPopupMenuEx over ActiveX surface',
-    backendCpp.includes('"app.rdpKeyMenu"')
-        && windowCpp.includes('showRdpKeyMenu')
-        && windowCpp.includes('TrackPopupMenuEx')
-        && windowCpp.includes('RdpKeyCmdCad')
-        && app.includes('"app.rdpKeyMenu"')
-        && app.includes('activeRdpVisible()'));
+// 28. Unified HTML RDP System Key Menu via Occlusion
+check('RDP system key menu uses unified HTML menu over RDP surface with session.rdpAction dispatch',
+    !app.includes('post("app.rdpKeyMenu"')
+        && html.includes('id="rdp-key-menu"')
+        && html.includes('data-rdp-action="cad"')
+        && app.includes('toggleRdpKeyMenu')
+        && app.includes('placeContextMenu(rdpKeyMenu'));
 
 // 29. RDP Coexistence in Split Screen & Background Reconnect with Retry Persistence
 check('RDP tabs coexist in split screen and auto-reconnects quietly in background with retry counter persistence',
@@ -550,16 +543,14 @@ check('Ctrl+C, Ctrl+U and Ctrl+L reset command line state and dismiss completion
     app.includes('data === "\\x03" || data === "\\x15"')
         && app.includes('session.terminal?.hasSelection?.()'));
 
-// 45. Native Win32 Tools & Help Menus for RDP
-check('Tools and help menus delegate to native Win32 popup menus over RDP',
-    app.includes('post("app.toolsMenu", {')
-        && app.includes('post("app.helpMenu", {')
-        && app.includes('message.event === "app.nativeToolsAction"')
-        && app.includes('message.event === "app.nativeHelpAction"')
-        && backendCpp.includes('method == NativeString("app.toolsMenu")')
-        && backendCpp.includes('method == NativeString("app.helpMenu")')
-        && windowCpp.includes('void WebViewWindow::showToolsMenu(')
-        && windowCpp.includes('void WebViewWindow::showHelpMenu('));
+// 45. Unified HTML Tools & Help Menus Across SSH & RDP
+check('Tools and help menus use unified HTML dropdowns across SSH and RDP with occlusion refresh',
+    !app.includes('post("app.toolsMenu", {')
+        && !app.includes('post("app.helpMenu", {')
+        && html.includes('id="tools-menu" class="context-menu header-dropdown-menu"')
+        && html.includes('id="help-menu" class="context-menu header-dropdown-menu"')
+        && hostCpp.includes('.context-menu:not([hidden])')
+        && app.includes('closeAllTransientMenus'));
 
 // 46. Dedicated About MasterTerm Dialog with Project Platform
 check('Dedicated About MasterTerm dialog introduces app and features master.dapang.wang portal',
@@ -659,16 +650,15 @@ check('RDP sessions auto-hide bottom status bar and provide hover preview card',
         && app.includes('#rdp-tab-hover-card')
         && hostCpp.includes('#rdp-tab-hover-card:not([hidden])'));
 
-// 54. Terminal Tabs Context Menu RDP Delegation & Direct RDP Creation
-check('Terminal tabs context menu delegates to native Win32 popup menu in RDP mode and exposes new-rdp option',
+// 54. Unified HTML Terminal Tabs Context Menu Across SSH & RDP
+check('Terminal tabs context menu uses unified HTML menu in both SSH and RDP and exposes new-rdp option',
     html.includes('data-action="new-rdp"')
-        && app.includes('post("session.rdpTabsContextMenu"')
-        && app.includes('message.event === "app.nativeTabsContextAction"')
+        && !app.includes('post("session.rdpTabsContextMenu"')
+        && !app.includes('post("session.rdpContextMenu"')
+        && !app.includes('post("app.serverContextMenu"')
+        && !app.includes('post("app.existingConnectionsMenu"')
         && app.includes('handleTerminalTabsAction')
-        && backendCpp.includes('"session.rdpTabsContextMenu"')
-        && windowCpp.includes('showRdpTabsContextMenu')
-        && windowCpp.includes('RdpTabsNewRdp')
-        && windowCpp.includes('app.nativeTabsContextAction'));
+        && app.includes('placeContextMenu(terminalTabsContextMenu, event)'));
 
 // 55. Snippet Category Badge Light and Blue Theme Adaptation
 check('Snippet category badges properly adapt background and borders in light and blue themes',

@@ -1139,23 +1139,31 @@ bool WebViewWindow::create(HINSTANCE instance, int showCommand)
         } else if ((action == "keyboard-print-screen" || action == "tool-print-screen" || action == "print-screen") && session) {
             session->sendPrintScreen();
         } else if ((action == "tool-task-manager" || action == "task-manager") && session) {
-            session->launchRemoteUtility(L"taskmgr.exe");
+            session->sendTaskManagerShortcut();
         } else if ((action == "tool-control-panel" || action == "control-panel") && session) {
             session->launchRemoteUtility(L"control.exe");
         } else if ((action == "tool-registry-editor" || action == "registry-editor") && session) {
             session->launchRemoteUtility(L"regedit.exe");
         } else if ((action == "tool-windows-settings" || action == "windows-settings") && session) {
-            session->launchRemoteUtility(L"ms-settings:");
+            session->sendSettingsShortcut();
         } else if ((action == "tool-services" || action == "services") && session) {
             session->launchRemoteUtility(L"services.msc");
         } else if ((action == "tool-device-manager" || action == "device-manager") && session) {
             session->launchRemoteUtility(L"devmgmt.msc");
         } else if ((action == "tool-run" || action == "run") && session) {
-            session->launchRemoteUtility(L"");
+            session->sendRunShortcut();
         } else if ((action == "tool-explorer" || action == "explorer") && session) {
-            session->launchRemoteUtility(L"explorer.exe");
+            session->sendExplorerShortcut();
         } else if ((action == "tool-cmd" || action == "cmd") && session) {
             session->launchRemoteUtility(L"cmd.exe");
+        } else if ((action == "win-x" || action == "quick-link") && session) {
+            session->sendQuickLinkMenuShortcut();
+        } else if ((action == "show-desktop" || action == "win-d") && session) {
+            session->sendShowDesktopShortcut();
+        } else if ((action == "lock" || action == "win-l") && session) {
+            session->sendLockScreenShortcut();
+        } else if (action == "alt-tab" && session) {
+            session->sendAltTabShortcut();
         }
     });
     SetTimer(m_window, BackendPollTimer, 10, nullptr);
@@ -2480,7 +2488,8 @@ void WebViewWindow::dismissActiveModal(bool lightDismissOnly)
             m_host->executeScript(
                 L"window.dismissActiveModal && window.dismissActiveModal();");
         }
-        m_host->focus();
+        if (!lightDismissOnly || m_rdpModalDimmed)
+            m_host->focus();
     }
 }
 
@@ -3698,13 +3707,13 @@ void WebViewWindow::handleRdpFullscreenOverlayAction(int button)
                     m_rdpFullscreenSessionId, "close");
         } else if (menu == 3) {
             if (item == 0)
-                session->launchRemoteUtility(L"taskmgr.exe");
+                session->sendTaskManagerShortcut();
             else if (item == 1)
                 session->launchRemoteUtility(L"control.exe");
             else if (item == 2)
                 session->launchRemoteUtility(L"regedit.exe");
             else if (item == 3)
-                session->launchRemoteUtility(L"ms-settings:");
+                session->sendSettingsShortcut();
             else if (item == 4)
                 session->launchRemoteUtility(L"services.msc");
             else if (item == 5)

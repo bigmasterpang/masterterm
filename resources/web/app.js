@@ -1914,21 +1914,6 @@
     const canMove = position >= 0;
     if (moveUp) moveUp.disabled = !canMove || position <= 0;
     if (moveDown) moveDown.disabled = !canMove || position < 0 || position >= visible.length - 1;
-    if (activeRdpVisible()) {
-      // CSS z-index cannot place this WebView2 menu above the native RDP
-      // child. Reuse the same Win32 popup used by the RDP tab menu so its
-      // border and system shadow are painted in the top-level menu layer.
-      serverContextMenu.hidden = true;
-      post("app.serverContextMenu", {
-        index: profile.index,
-        x: Math.round(event.clientX),
-        y: Math.round(event.clientY),
-        canMoveUp: Boolean(canMove && position > 0),
-        canMoveDown: Boolean(
-          canMove && position >= 0 && position < visible.length - 1)
-      }).catch(reportError);
-      return;
-    }
     serverContextMenu.hidden = false;
     serverContextMenu.style.left = `${event.clientX}px`;
     serverContextMenu.style.top = `${event.clientY}px`;
@@ -1937,6 +1922,7 @@
     const top = Math.max(6, Math.min(event.clientY, window.innerHeight - bounds.height - 6));
     serverContextMenu.style.left = `${left}px`;
     serverContextMenu.style.top = `${top}px`;
+    notifyRdpLayout(false, false);
   };
 
   window.addEventListener("error", event => {
@@ -2186,9 +2172,14 @@
     return merged.slice(-limit);
   };
 
-  const closeTerminalCreateDropdown = group => {
-    const dropdown = group?.querySelector(".terminal-create-dropdown");
-    const menu = group?.querySelector(".terminal-create-menu");
+  const closeTerminalCreateDropdown = (group = null) => {
+    if (!group) {
+      document.querySelectorAll(".terminal-create-group").forEach(g =>
+        closeTerminalCreateDropdown(g));
+      return;
+    }
+    const dropdown = group.querySelector(".terminal-create-dropdown");
+    const menu = group.querySelector(".terminal-create-menu");
     if (!dropdown || !menu) return;
     dropdown.hidden = true;
     menu.setAttribute("aria-expanded", "false");
@@ -2300,31 +2291,6 @@
       if (!detectedShells) {
         refreshDetectedShells().catch(() => {});
       }
-      if (activeRdpVisible()) {
-        closeTerminalCreateDropdown(group);
-        nativeQuickOpenGroup = resolveTabGroupHost(group);
-        const anchor = menu.getBoundingClientRect();
-        const items = [{ index: -1, label: "本地终端" }];
-        sortRecentConnections(profilesCache.filter(profile =>
-          ["ssh", "rdp", "serial"].includes(profile.connectionType)))
-          .forEach(profile => {
-            const typeLabel = profile.connectionType === "rdp" ? "RDP"
-              : profile.connectionType === "serial" ? "串口" : "SSH";
-            items.push({
-              index: profile.index,
-              label: `${profile.name || profile.address}（${typeLabel}）`
-            });
-          });
-        post("app.existingConnectionsMenu", {
-          x: Math.round(anchor.left),
-          y: Math.round(anchor.bottom + 4),
-          items
-        }).catch(error => {
-          nativeQuickOpenGroup = null;
-          reportError(error);
-        });
-        return;
-      }
       renderExistingConnectionOptions(dropdown);
       dropdown.hidden = false;
       menu.setAttribute("aria-expanded", "true");
@@ -2336,6 +2302,7 @@
         ? anchor.bottom + 4 : Math.max(8, anchor.top - bounds.height - 4);
       dropdown.style.left = `${left}px`;
       dropdown.style.top = `${top}px`;
+      notifyRdpLayout(false, false);
     });
     dropdown.addEventListener("click", event => {
       const shellButton = event.target.closest("button[data-shell]");
@@ -7587,19 +7554,8 @@ temporary,
     terminalContextMenu.querySelector('[data-action="move-left"]').disabled = position <= 0;
     terminalContextMenu.querySelector('[data-action="move-right"]').disabled =
       position < 0 || position >= tabs.length - 1;
-    if (isRdp) {
-      // A WebView2 child cannot out-rank the embedded RDP ActiveX child with
-      // CSS z-index. Use the native top-level popup so the menu is always
-      // above the RDP surface, including after mstscax raises its child.
-      terminalContextMenu.hidden = true;
-      post("session.rdpContextMenu", {
-        sessionId,
-        x: Math.round(event.clientX),
-        y: Math.round(event.clientY)
-      }).catch(reportError);
-      return;
-    }
     placeContextMenu(terminalContextMenu, event);
+    notifyRdpLayout(false, false);
   };
   // ---- 终端搜索 ----
   const terminalSearchBar = document.querySelector("#terminal-search");
@@ -11898,23 +11854,19 @@ temporary,
     if (session) closeSession(session.sessionId);
   });
   const toggleRdpKeyMenu = () => {
-    if (!rdpKeyToolboxBtn) return;
-    if (activeRdpVisible()) {
-      closeRdpKeyMenu();
-      const rect = rdpKeyToolboxBtn.getBoundingClientRect();
-      post("app.rdpKeyMenu", {
-        x: Math.round(rect.left),
-        y: Math.round(rect.bottom + 6)
-      }).catch(reportError);
-      return;
-    }
-    if (!rdpKeyMenu) return;
+    if (!rdpKeyToolboxBtn || !rdpKeyMenu) return;
     if (!rdpKeyMenu.hidden) {
       closeRdpKeyMenu();
       return;
     }
+    closeThemeMenu();
+    const tm = document.querySelector("#tools-menu");
+    const hm = document.querySelector("#help-menu");
+    if (tm) tm.hidden = true;
+    if (hm) hm.hidden = true;
     const rect = rdpKeyToolboxBtn.getBoundingClientRect();
     placeContextMenu(rdpKeyMenu, { clientX: rect.left, clientY: rect.bottom + 4 });
+    notifyRdpLayout(false, false);
   };
   rdpKeyToolboxBtn?.addEventListener("click", event => {
     event.stopPropagation();
@@ -12037,16 +11989,6 @@ temporary,
     event.preventDefault();
     event.stopPropagation();
     terminalTabsContextGroup = group;
-    // 当活动会话为 RDP 时，因原生 Win32 子窗口存在空域拦截，HTML 弹窗无法在外部点击时正常关闭且可能被遮挡。
-    // 此时委托给底层的 Win32 TrackPopupMenuEx 原生菜单，点击外部瞬时关闭且绝无遮挡。
-    if (activeRdpSessionId()) {
-      post("session.rdpTabsContextMenu", {
-        x: Math.round(event.clientX),
-        y: Math.round(event.clientY),
-        canCloseSplit: Boolean(splitMode)
-      }).catch(reportError);
-      return;
-    }
     terminalTabsContextMenu.querySelector('[data-action="split-close"]').disabled = !splitMode;
     placeContextMenu(terminalTabsContextMenu, event);
     notifyRdpLayout(false, false);
@@ -12133,19 +12075,11 @@ temporary,
       closeThemeMenu();
       return;
     }
-    if (activeRdpVisible()) {
-      // The HTML menu is behind the native RDP child. Ask the native host to
-      // open a top-level themed popup at the same anchor position instead.
-      closeThemeMenu();
-      const anchor = themeButton.getBoundingClientRect();
-      post("app.themeMenu", {
-        x: Math.round(anchor.left),
-        y: Math.round(anchor.bottom + 6),
-        theme: activeTheme,
-        preset: appSettings.terminalThemePreset || "custom"
-      }).catch(reportError);
-      return;
-    }
+    const tm = document.querySelector("#tools-menu");
+    const hm = document.querySelector("#help-menu");
+    if (tm) tm.hidden = true;
+    if (hm) hm.hidden = true;
+    closeRdpKeyMenu();
     updateThemeMenuChecks();
     themeMenu.hidden = false;
     const anchor = themeButton.getBoundingClientRect();
@@ -12158,6 +12092,7 @@ temporary,
       anchor.bottom + 6, window.innerHeight - menu.height - 8));
     themeMenu.style.left = `${left}px`;
     themeMenu.style.top = `${top}px`;
+    notifyRdpLayout(false, false);
   });
   themeMenu.addEventListener("click", event => {
     const presetBtn = event.target.closest(".theme-preset-btn");
@@ -12201,7 +12136,15 @@ temporary,
       themeMenu.querySelectorAll(".theme-menu-item-wrap").forEach(w => {
         if (w !== wrap) w.classList.remove("open");
       });
+      wrap.classList.add("open");
+      if (activeRdpVisible()) notifyRdpLayout(false, false);
     });
+  });
+  themeMenu.addEventListener("mouseleave", () => {
+    themeMenu.querySelectorAll(".theme-menu-item-wrap").forEach(w => {
+      w.classList.remove("open");
+    });
+    if (!themeMenu.hidden && activeRdpVisible()) notifyRdpLayout(false, false);
   });
   const openSettingsDialog = () => {
     if (settingsDialog.open) {
@@ -13445,19 +13388,24 @@ temporary,
   document.addEventListener("scroll", closeSplitNavContextMenu, true);
   document.addEventListener("scroll", closeTerminalOutputContextMenu, true);
   document.addEventListener("scroll", closeThemeMenu, true);
-  window.addEventListener("blur", closeServerContextMenu);
-  window.addEventListener("blur", closeServerViewMenu);
-  window.addEventListener("blur", closeTerminalContextMenu);
-  window.addEventListener("blur", closeSplitNavContextMenu);
-  window.addEventListener("blur", closeTerminalOutputContextMenu);
-  window.addEventListener("blur", closeThemeMenu);
+  const closeAllTransientMenus = () => {
+    closeServerContextMenu();
+    closeServerViewMenu();
+    closeTerminalContextMenu();
+    closeTerminalTabsContextMenu();
+    closeSplitNavContextMenu();
+    closeTerminalOutputContextMenu();
+    closeThemeMenu();
+    closeRdpKeyMenu();
+    closeTerminalCreateDropdown();
+    const tm = document.querySelector("#tools-menu");
+    const hm = document.querySelector("#help-menu");
+    if (tm && !tm.hidden) tm.hidden = true;
+    if (hm && !hm.hidden) hm.hidden = true;
+  };
+  window.addEventListener("blur", closeAllTransientMenus);
   window.addEventListener("blur", hideRdpTabHover);
-  window.addEventListener("resize", closeServerContextMenu);
-  window.addEventListener("resize", closeServerViewMenu);
-  window.addEventListener("resize", closeTerminalContextMenu);
-  window.addEventListener("resize", closeSplitNavContextMenu);
-  window.addEventListener("resize", closeTerminalOutputContextMenu);
-  window.addEventListener("resize", closeThemeMenu);
+  window.addEventListener("resize", closeAllTransientMenus);
   window.addEventListener("resize", hideRdpTabHover);
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") {
@@ -14248,21 +14196,14 @@ temporary,
         event.stopPropagation();
         const opening = toolsMenu.hidden;
         closeThemeMenu();
+        closeRdpKeyMenu();
         closeAllHeaderDropdowns();
         if (opening) {
-          if (activeRdpVisible()) {
-            const rect = toolsBtn.getBoundingClientRect();
-            post("app.toolsMenu", {
-              x: Math.round(rect.left),
-              y: Math.round(rect.bottom + 6),
-              broadcastActive: Boolean(broadcastInputActive)
-            }).catch(reportError);
-            return;
-          }
           toolsMenu.hidden = false;
           const rect = toolsBtn.getBoundingClientRect();
           toolsMenu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 220))}px`;
           toolsMenu.style.top = `${rect.bottom + 4}px`;
+          notifyRdpLayout(false, false);
         }
       });
     }
@@ -14272,20 +14213,14 @@ temporary,
         event.stopPropagation();
         const opening = helpMenu.hidden;
         closeThemeMenu();
+        closeRdpKeyMenu();
         closeAllHeaderDropdowns();
         if (opening) {
-          if (activeRdpVisible()) {
-            const rect = helpBtn.getBoundingClientRect();
-            post("app.helpMenu", {
-              x: Math.round(rect.left),
-              y: Math.round(rect.bottom + 6)
-            }).catch(reportError);
-            return;
-          }
           helpMenu.hidden = false;
           const rect = helpBtn.getBoundingClientRect();
           helpMenu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - 200))}px`;
           helpMenu.style.top = `${rect.bottom + 4}px`;
+          notifyRdpLayout(false, false);
         }
       });
     }
@@ -14630,15 +14565,25 @@ temporary,
   const dismissActiveModal = (options = {}) => {
     const lightDismissOnly = Boolean(options && options.lightDismissOnly);
 
-    // 0. Dropdown menus
+    // 0. Dropdown & context menus (unified across SSH and RDP)
     const tm = document.querySelector("#tools-menu");
     const hm = document.querySelector("#help-menu");
     const thm = document.querySelector("#theme-menu");
+    const openCreateDropdowns = Array.from(
+      document.querySelectorAll(".terminal-create-dropdown:not([hidden])"));
     let closedMenu = false;
     if (tm && !tm.hidden) { tm.hidden = true; closedMenu = true; }
     if (hm && !hm.hidden) { hm.hidden = true; closedMenu = true; }
-    if (thm && !thm.hidden) { thm.hidden = true; closedMenu = true; }
-    if (closedMenu) return true;
+    if (thm && !thm.hidden) { closeThemeMenu(); closedMenu = true; }
+    if (rdpKeyMenu && !rdpKeyMenu.hidden) { closeRdpKeyMenu(); closedMenu = true; }
+    if (serverContextMenu && !serverContextMenu.hidden) { closeServerContextMenu(); closedMenu = true; }
+    if (terminalContextMenu && !terminalContextMenu.hidden) { closeTerminalContextMenu(); closedMenu = true; }
+    if (terminalTabsContextMenu && !terminalTabsContextMenu.hidden) { closeTerminalTabsContextMenu(); closedMenu = true; }
+    if (openCreateDropdowns.length) { closeTerminalCreateDropdown(); closedMenu = true; }
+    if (closedMenu) {
+      clearRdpOverlay();
+      return true;
+    }
 
     // 1. Quick switcher has top priority (light-dismissable)
     const qs = document.querySelector("#quick-switcher-dialog");
