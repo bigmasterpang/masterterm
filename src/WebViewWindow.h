@@ -48,6 +48,7 @@ private:
     void removeTrayIcon();
     void hideToTray();
     void restoreFromTray();
+    void updatePollTimerInterval();
     void showTrayNotification(
         const std::wstring &title, const std::wstring &message);
     void showTrayMenu(const POINT &cursor);
@@ -239,6 +240,8 @@ private:
     UINT m_trayMessage = 0;
     WINDOWPLACEMENT m_trayRestorePlacement{sizeof(WINDOWPLACEMENT)};
     bool m_trayHidden = false;
+    bool m_windowMinimized = false;
+    UINT m_pollTimerIntervalMs = 10;
     HBRUSH m_backgroundBrush = nullptr;
     HDC m_splashBackgroundDc = nullptr;
     HBITMAP m_splashBackground = nullptr;

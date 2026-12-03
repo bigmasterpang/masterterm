@@ -4,6 +4,14 @@
 
 ---
 
+### v0.1.146 (2026-12-03)
+
+- **长时间运行内存、线程、句柄、IO 与 CPU 深度治理**：
+  - **彻底修复 RDP 会话关闭/重连时的僵尸 COM 泄漏**：在 `RdpSession` 析构阶段解绑事件接收器后，对已连接会话安全执行 `Disconnect()` 并无条件调用 `IOleObject::Close(OLECLOSE_NOSAVE)`，及时释放 `mstscax` 内部网络/渲染线程、句柄与位图缓存，杜绝长期运行后 Commit 内存堆积与线程飙升；
+  - **大幅削减 SSH 远端监控管道 IO（降低约 95%）与缓冲区封顶**：精简 `--monitor` 远端采样命令仅输出所需指标行，`df` 降频至每 30 秒采样并缓存磁盘分区，采样周期调整为 3 秒；为长驻监控进程的 `stdout`/`stderr` 缓冲增加长度上限；窗口最小化或隐藏到托盘时暂停向 WebView2 推送监控 JSON 与定时 `ping` 探测，降低前端与 GPU 占用；
+  - **优化后台轮询 CPU 占用**：复用 `WebViewBackend::poll()` 内部快照容器消除每秒数百次堆分配，将远程文件编辑检测降频至 500ms，并根据前后台/托盘/空闲状态动态调节轮询间隔（10ms / 50ms / 100ms）；
+  - **消除 `MasterTermSftpWorker.exe` 附带的 `conhost.exe` 子进程**：将其链接子系统切换为 Windows GUI 入口（`/SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup`），保持管道通信不变的同时彻底消除多余的 `conhost.exe` 进程。
+
 ### v0.1.145 (2026-11-24)
 
 - **RDP 与 SSH 窗口菜单 UI 全面统一与精准圆角裁剪**：

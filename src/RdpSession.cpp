@@ -612,11 +612,19 @@ RdpSession::~RdpSession()
         m_impl->eventSink->Release();
         m_impl->eventSink = nullptr;
     }
-    // Explicitly deactivate the in-place object and detach the client site
-    // before destroying the HWND or releasing the control.  Otherwise the
-    // RDP ActiveX can call back into a freed site during its final release,
-    // which manifests as CRT heap corruption on disconnect.
+    // Explicitly disconnect (when connected, not stuck in half-open connect),
+    // deactivate the in-place object, close the OLE object, and detach the
+    // client site before destroying the HWND or releasing the control.
+    // The event sink is already unadvised above so Disconnect() cannot re-enter
+    // our handlers. Calling Close(OLECLOSE_NOSAVE) unconditionally ensures
+    // mstscax releases its internal transport threads, handles, and bitmap
+    // cache instead of leaking zombie sessions inside MasterTerm.exe.
     if (m_impl->control) {
+        short connectedState = 0;
+        if (SUCCEEDED(m_impl->control->get_Connected(&connectedState))
+            && connectedState == 1) {
+            m_impl->control->Disconnect();
+        }
         IOleInPlaceObject *inPlace = nullptr;
         if (SUCCEEDED(m_impl->control.QueryInterface(
                 IID_IOleInPlaceObject,
@@ -631,12 +639,8 @@ RdpSession::~RdpSession()
                 IID_IOleObject,
                 reinterpret_cast<void **>(&oleObject)))
             && oleObject) {
+            oleObject->Close(OLECLOSE_NOSAVE);
             oleObject->SetClientSite(nullptr);
-            short connectedState = 0;
-            if (SUCCEEDED(m_impl->control->get_Connected(&connectedState))
-                && connectedState == 0) {
-                oleObject->Close(OLECLOSE_NOSAVE);
-            }
             oleObject->Release();
         }
     }

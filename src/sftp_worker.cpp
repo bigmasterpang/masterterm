@@ -1183,9 +1183,14 @@ int main(int argc, char *argv[])
         // command but emitted no output.  The host parses these raw Linux
         // files locally, so this only depends on /proc, df and a POSIX shell.
         const std::string monitorCommand =
-            "while :; do cat /proc/stat /proc/meminfo /proc/net/dev /proc/uptime; "
-            "df -P -B1 -x tmpfs -x devtmpfs 2>/dev/null; "
-            "echo __MASTERTERM_SAMPLE_END__; sleep 2; done";
+            "i=0; while :; do "
+            "head -n 1 /proc/stat 2>/dev/null; "
+            "head -n 3 /proc/meminfo 2>/dev/null; "
+            "tail -n +3 /proc/net/dev 2>/dev/null; "
+            "cat /proc/uptime 2>/dev/null; "
+            "[ \"$i\" -eq 0 ] && df -P -B1 -x tmpfs -x devtmpfs 2>/dev/null; "
+            "i=$(( (i + 1) % 10 )); "
+            "echo __MASTERTERM_SAMPLE_END__; sleep 3; done";
         LIBSSH2_CHANNEL *channel = libssh2_channel_open_session(session);
         const int executeResult = channel
             ? libssh2_channel_exec(channel, monitorCommand.c_str()) : -1;

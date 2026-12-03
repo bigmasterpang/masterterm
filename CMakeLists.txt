@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(MasterTerm VERSION 0.1.145 LANGUAGES CXX)
+project(MasterTerm VERSION 0.1.146 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -159,7 +159,7 @@ target_compile_options(MasterTerm-cli PRIVATE /utf-8)
 target_compile_definitions(MasterTermSftpWorker PRIVATE
     UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 target_compile_options(MasterTermSftpWorker PRIVATE /utf-8)
-target_link_options(MasterTermSftpWorker PRIVATE /MANIFEST:NO)
+target_link_options(MasterTermSftpWorker PRIVATE /MANIFEST:NO /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup)
 add_executable(MasterTermNativeProcessTest EXCLUDE_FROM_ALL
     tests/NativeProcessTest.cpp
     src/NativeProcess.cpp

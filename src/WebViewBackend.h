@@ -2,6 +2,7 @@
 
 #include "RdpConnectionOptions.h"
 #include "NativeJsonDom.h"
+#include "NativeMetrics.h"
 #include "NativeString.h"
 
 #include <atomic>
@@ -99,6 +100,9 @@ public:
 
     void receiveMessage(const std::string &message);
     void poll();
+    void setWindowMinimized(bool minimized) { m_windowMinimized = minimized; }
+    bool isWindowMinimized() const { return m_windowMinimized; }
+    bool hasActiveWork() const;
     // Enters the shutdown state: stops accepting new requests and stops
     // polling.  Safe to call multiple times; poll() becomes a no-op.
     void beginShutdown();
@@ -365,6 +369,12 @@ bool setSftpTransferPaused(const NativeString &transferId, bool paused);
     std::function<void(const std::string &, const std::string &)>
         m_rdpFullscreenActionHandler;
     std::atomic<bool> m_shuttingDown{false};
+    bool m_windowMinimized = false;
+    std::chrono::steady_clock::time_point m_lastRemoteEditPoll{};
+    std::vector<SshSession *> m_pollSshScratch;
+    std::vector<SerialSession *> m_pollSerialScratch;
+    std::vector<LocalShellSession *> m_pollLocalScratch;
+    std::vector<NativeProcess *> m_pollProcessScratch;
     // beginShutdown() only closes the gate for new work.  Destruction still
     // has to run the one-time cleanup that terminates SFTP worker processes.
     std::atomic<bool> m_shutdownComplete{false};
@@ -445,6 +455,11 @@ bool setSftpTransferPaused(const NativeString &transferId, bool paused);
     struct RemoteMonitorRequest {
         NativeString sessionId;
         int profileIndex = -1;
+        std::string lastDiskMount;
+        std::int64_t lastDiskTotal = -1;
+        std::int64_t lastDiskUsed = -1;
+        std::int64_t lastDiskAvailable = -1;
+        std::vector<NativeMetrics::DiskPartition> lastPartitions;
     };
     struct RemoteLatencyRequest {
         NativeString sessionId;

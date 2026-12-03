@@ -1329,6 +1329,9 @@ void WebViewWindow::hideToTray()
         && m_trayRestorePlacement.showCmd != SW_SHOWNORMAL)
         m_trayRestorePlacement.showCmd = SW_SHOWNORMAL;
     m_trayHidden = true;
+    if (m_backend)
+        m_backend->setWindowMinimized(true);
+    updatePollTimerInterval();
     ShowWindow(m_window, SW_HIDE);
 }
 
@@ -1357,8 +1360,30 @@ void WebViewWindow::restoreFromTray()
     SetWindowPlacement(m_window, &placement);
     ShowWindow(m_window, showCommand);
     m_trayHidden = false;
+    m_windowMinimized = false;
+    if (m_backend)
+        m_backend->setWindowMinimized(false);
+    updatePollTimerInterval();
     SetForegroundWindow(m_window);
     SetActiveWindow(m_window);
+}
+
+void WebViewWindow::updatePollTimerInterval()
+{
+    if (!m_window || m_exitRequested)
+        return;
+    UINT desired = 10;
+    if (showStartupSplash() || m_exitSelfTestEnabled) {
+        desired = 10;
+    } else if (m_trayHidden || m_windowMinimized) {
+        desired = 100;
+    } else if (m_backend && !m_backend->hasActiveWork()) {
+        desired = 50;
+    }
+    if (desired != m_pollTimerIntervalMs) {
+        m_pollTimerIntervalMs = desired;
+        SetTimer(m_window, BackendPollTimer, m_pollTimerIntervalMs, nullptr);
+    }
 }
 
 void WebViewWindow::showTrayNotification(
@@ -2303,6 +2328,10 @@ LRESULT WebViewWindow::handleMessage(
     }
     case WM_SIZE:
         destroySplashCache();
+        m_windowMinimized = (wParam == SIZE_MINIMIZED);
+        if (m_backend)
+            m_backend->setWindowMinimized(m_windowMinimized || m_trayHidden);
+        updatePollTimerInterval();
         if (!m_rdpFullscreenTransition
             && !m_activeRdpSessionId.empty())
             layoutRdpSession(m_activeRdpSessionId, m_rdpHostedVisible, false);
@@ -2338,6 +2367,7 @@ LRESULT WebViewWindow::handleMessage(
             }
             if (m_backend)
                 m_backend->poll();
+            updatePollTimerInterval();
             // Hidden exit self test (tools/connect-exit-stress.ps1): start
             // once the frontend is ready so the cycle always includes a full
             // WebView2 startup and teardown.  Fall back after ~10 s so a

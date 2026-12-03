@@ -1566,19 +1566,26 @@ void WebViewBackend::pollExitSelfTest()
     }
 }
 
+bool WebViewBackend::hasActiveWork() const
+{
+    return !m_sshSessions.empty()
+        || !m_tunnels.empty()
+        || !m_serialSessions.empty()
+        || !m_localSessions.empty()
+        || !m_sftpProcesses.empty()
+        || !m_remoteEdits.empty();
+}
+
 void WebViewBackend::poll()
 {
     if (m_shuttingDown.load(std::memory_order_acquire))
         return;
     try {
-    const std::vector<SshSession *> sshSessions = [&] {
-        std::vector<SshSession *> result;
-        result.reserve(m_sshSessions.size());
-        for (const auto &entry : m_sshSessions)
-            result.push_back(entry.second);
-        return result;
-    }();
-    for (SshSession *session : sshSessions)
+    m_pollSshScratch.clear();
+    m_pollSshScratch.reserve(m_sshSessions.size());
+    for (const auto &entry : m_sshSessions)
+        m_pollSshScratch.push_back(entry.second);
+    for (SshSession *session : m_pollSshScratch)
         session->poll();
 
     for (const auto &entry : m_tunnels) {
@@ -1596,29 +1603,25 @@ void WebViewBackend::poll()
         }
     }
 
-    const std::vector<SerialSession *> serialSessions = [&] {
-        std::vector<SerialSession *> result;
-        result.reserve(m_serialSessions.size());
-        for (const auto &entry : m_serialSessions)
-            result.push_back(entry.second);
-        return result;
-    }();
-    for (SerialSession *session : serialSessions)
+    m_pollSerialScratch.clear();
+    m_pollSerialScratch.reserve(m_serialSessions.size());
+    for (const auto &entry : m_serialSessions)
+        m_pollSerialScratch.push_back(entry.second);
+    for (SerialSession *session : m_pollSerialScratch)
         session->poll();
 
-    const std::vector<LocalShellSession *> localSessions = [&] {
-        std::vector<LocalShellSession *> result;
-        result.reserve(m_localSessions.size());
-        for (const auto &entry : m_localSessions)
-            result.push_back(entry.second);
-        return result;
-    }();
-    for (LocalShellSession *session : localSessions)
+    m_pollLocalScratch.clear();
+    m_pollLocalScratch.reserve(m_localSessions.size());
+    for (const auto &entry : m_localSessions)
+        m_pollLocalScratch.push_back(entry.second);
+    for (LocalShellSession *session : m_pollLocalScratch)
         session->poll();
 
-    const std::vector<NativeProcess *> processes(
-        m_sftpProcesses.begin(), m_sftpProcesses.end());
-    for (NativeProcess *process : processes) {
+    m_pollProcessScratch.clear();
+    m_pollProcessScratch.reserve(m_sftpProcesses.size());
+    for (NativeProcess *process : m_sftpProcesses)
+        m_pollProcessScratch.push_back(process);
+    for (NativeProcess *process : m_pollProcessScratch) {
         if (m_sftpProcesses.find(process) == m_sftpProcesses.end())
             continue;
         const auto latency = m_remoteLatencyRequests.find(process);
@@ -1633,7 +1636,14 @@ void WebViewBackend::poll()
         const auto monitor = m_remoteMonitorRequests.find(process);
         if (monitor != m_remoteMonitorRequests.end()) {
             processRemoteMonitorOutput(process);
-            m_sftpStandardErrors[process] += process->takeStandardError();
+            const std::string stderrChunk = process->takeStandardError();
+            if (!stderrChunk.empty()) {
+                std::string &stderrBuffer = m_sftpStandardErrors[process];
+                stderrBuffer += stderrChunk;
+                constexpr std::size_t MaxMonitorStderrBytes = 16384;
+                if (stderrBuffer.size() > MaxMonitorStderrBytes)
+                    stderrBuffer.erase(0, stderrBuffer.size() - MaxMonitorStderrBytes / 2);
+            }
             DWORD monitorExitCode = 0;
             if (process->isFinished(monitorExitCode))
                 finishRemoteMonitor(process, static_cast<int>(monitorExitCode));
@@ -1733,7 +1743,14 @@ void WebViewBackend::poll()
                 request.targetPath, static_cast<int>(exitCode));
         }
     }
-    pollRemoteEdits();
+    if (!m_remoteEdits.empty()) {
+        const auto now = std::chrono::steady_clock::now();
+        if (m_lastRemoteEditPoll.time_since_epoch().count() == 0
+            || now - m_lastRemoteEditPoll >= std::chrono::milliseconds(500)) {
+            m_lastRemoteEditPoll = now;
+            pollRemoteEdits();
+        }
+    }
     pollExitSelfTest();
     } catch (const std::exception &error) {
         // A malformed delayed worker response or an allocation failure must
@@ -5128,6 +5145,11 @@ void WebViewBackend::processRemoteMonitorOutput(NativeProcess *process)
         return;
     std::string &buffer = m_remoteMonitorBuffers[process];
     buffer += process->takeStandardOutput();
+    constexpr std::size_t MaxMonitorBufferBytes = 65536;
+    if (buffer.size() > MaxMonitorBufferBytes
+        && buffer.find("__MASTERTERM_SAMPLE_END__") == std::string::npos) {
+        buffer.erase(0, buffer.size() - MaxMonitorBufferBytes / 2);
+    }
     while (true) {
         const std::size_t separator = buffer.find("__MASTERTERM_SAMPLE_END__");
         if (separator == std::string::npos)
@@ -5138,8 +5160,26 @@ void WebViewBackend::processRemoteMonitorOutput(NativeProcess *process)
         if (!buffer.empty() && buffer.front() == '\n') buffer.erase(0, 1);
         if (!sshSession(request->second.sessionId))
             continue;
-        const NativeMetrics::Sample metrics = NativeMetrics::parseSample(sample);
+        NativeMetrics::Sample metrics = NativeMetrics::parseSample(sample);
         if (!metrics.usable())
+            continue;
+        if (!metrics.partitions.empty()) {
+            request->second.lastDiskMount = metrics.diskMount;
+            request->second.lastDiskTotal = metrics.diskTotal;
+            request->second.lastDiskUsed = metrics.diskUsed;
+            request->second.lastDiskAvailable = metrics.diskAvailable;
+            request->second.lastPartitions = metrics.partitions;
+        } else if (!request->second.lastPartitions.empty()) {
+            metrics.diskMount = request->second.lastDiskMount;
+            metrics.diskTotal = request->second.lastDiskTotal;
+            metrics.diskUsed = request->second.lastDiskUsed;
+            metrics.diskAvailable = request->second.lastDiskAvailable;
+            metrics.partitions = request->second.lastPartitions;
+        }
+        // When the window is minimized/hidden to tray, keep draining the pipe
+        // and updating cached disk state, but skip WebView2 JSON rendering and
+        // periodic ping.exe probes so renderer/GPU stay asleep.
+        if (m_windowMinimized)
             continue;
         NativeJsonDom::Object payload;
         payload.values.emplace("state", "available");
