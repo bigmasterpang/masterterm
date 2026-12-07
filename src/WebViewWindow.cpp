@@ -1333,6 +1333,11 @@ void WebViewWindow::hideToTray()
         m_backend->setWindowMinimized(true);
     updatePollTimerInterval();
     ShowWindow(m_window, SW_HIDE);
+    SetProcessWorkingSetSizeEx(
+        GetCurrentProcess(),
+        static_cast<SIZE_T>(-1),
+        static_cast<SIZE_T>(-1),
+        0);
 }
 
 void WebViewWindow::restoreFromTray()

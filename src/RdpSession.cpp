@@ -2594,23 +2594,30 @@ void RdpSession::connect(const std::wstring &host, int port,
                 protocolReadResult);
             m_quality.lastHresultSucceeded = SUCCEEDED(protocolReadResult);
             emitQuality();
-            if (options.redirectClipboard >= 0)
-                settings->put_RedirectClipboard(
-                    options.redirectClipboard != 0
-                        ? VARIANT_TRUE : VARIANT_FALSE);
+            settings->put_RedirectClipboard(
+                options.redirectClipboard == 0
+                    ? VARIANT_FALSE : VARIANT_TRUE);
             if (options.audioRedirectionMode >= 0
                 && options.audioRedirectionMode <= 2) {
                 settings->put_AudioRedirectionMode(
                     static_cast<unsigned int>(options.audioRedirectionMode));
             }
-            if (options.redirectDrives >= 0)
-                settings->put_RedirectDrives(
-                    options.redirectDrives != 0
-                        ? VARIANT_TRUE : VARIANT_FALSE);
-            if (options.redirectPrinters >= 0)
-                settings->put_RedirectPrinters(
-                    options.redirectPrinters != 0
-                        ? VARIANT_TRUE : VARIANT_FALSE);
+            // Explicitly disable unused virtual-channel device redirections
+            // unless enabled by the profile, reducing per-session mstscax
+            // threads and handles, and cap bitmap virtual caches.
+            settings->put_RedirectDrives(
+                options.redirectDrives > 0 ? VARIANT_TRUE : VARIANT_FALSE);
+            settings->put_RedirectPrinters(
+                options.redirectPrinters > 0 ? VARIANT_TRUE : VARIANT_FALSE);
+            settings->put_RedirectPorts(VARIANT_FALSE);
+            settings->put_RedirectSmartCards(VARIANT_FALSE);
+            settings->put_RedirectDevices(VARIANT_FALSE);
+            settings->put_RedirectPOSDevices(VARIANT_FALSE);
+            settings->put_RedirectDirectX(VARIANT_FALSE);
+            settings->put_BitmapVirtualCacheSize(10);
+            settings->put_BitmapVirtualCache16BppSize(15);
+            settings->put_BitmapVirtualCache24BppSize(15);
+            settings->put_BitmapVirtualCache32BppSize(20);
             // Disable native mstscax auto-reconnect unconditionally so the
             // control never enters an internal uncontrolled socket retry loop
             // or deadlocks the UI thread on disconnect. Frontend manages the
